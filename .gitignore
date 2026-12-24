@@ -1,0 +1,15 @@
+/target
+**/*.rs.bk
+Cargo.lock.bin
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

@@ -1,0 +1,26 @@
+[package]
+name = "tavs-viewer"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.76"
+
+[dependencies]
+# GUI: eframe with default features (glow backend = max driver compatibility on Linux)
+eframe = { version = "0.29", default-features = true }
+# Image decoding: PNG, JPEG, WebP only (no heavy default codecs)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# PNG chunk reader (used for IHDR/text-chunk metadata parsing helpers)
+png = "0.17"
+# Safe deletion to the Freedesktop trash
+trash = "5"
+# CLI arguments (file / folder)
+clap = { version = "4", features = ["derive"] }
+# zlib decompression for compressed zTXt / iTXt chunks
+flate2 = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = true
