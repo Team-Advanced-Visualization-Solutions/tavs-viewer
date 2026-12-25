@@ -1,3 +1,4 @@
+---
 name: Release
 
 on:
@@ -17,7 +18,9 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+          sudo apt-get install -y \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 
       - name: Build
         run: cargo build --release
@@ -27,7 +30,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           strip target/release/tavs-viewer
-          tar -czf tavs-viewer-${TAG}-linux-x86_64.tar.gz -C target/release tavs-viewer
+          tar -czf "tavs-viewer-${TAG}-linux-x86_64.tar.gz" \
+            -C target/release tavs-viewer
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
