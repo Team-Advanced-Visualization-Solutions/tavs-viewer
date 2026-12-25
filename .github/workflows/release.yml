@@ -20,18 +20,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev musl-tools
 
-      - name: Build
-        run: cargo build --release
+      - name: Build (static musl)
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --target x86_64-unknown-linux-musl
 
       - name: Package
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          strip target/release/tavs-viewer
+          strip target/x86_64-unknown-linux-musl/release/tavs-viewer
           tar -czf "tavs-viewer-${TAG}-linux-x86_64.tar.gz" \
-            -C target/release tavs-viewer
+            -C target/x86_64-unknown-linux-musl/release tavs-viewer
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
