@@ -1,8 +1,10 @@
 [package]
 name = "tavs-viewer"
-version = "1.0.0"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.76"
+description = "Сверхбыстрый просмотрщик изображений (PNG/JPEG/WebP) для Linux: GPU-рендер, фоновая предзагрузка, просмотр промптов и метаданных PNG, удаление в корзину"
+license = "MIT"
 
 [dependencies]
 # GUI: eframe with default features (glow backend = max driver compatibility on Linux)
