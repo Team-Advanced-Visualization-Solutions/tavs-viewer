@@ -33,7 +33,7 @@ jobs:
             -C target/release tavs-viewer
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-x86_64
           path: tavs-viewer-${{ github.ref_name }}-linux-x86_64.tar.gz
@@ -55,7 +55,7 @@ jobs:
           tar -a -cf $out -C target/release tavs-viewer.exe
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64
           path: tavs-viewer-${{ github.ref_name }}-windows-x86_64.zip
@@ -65,12 +65,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download linux artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: linux-x86_64
 
       - name: Download windows artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-x86_64
 
