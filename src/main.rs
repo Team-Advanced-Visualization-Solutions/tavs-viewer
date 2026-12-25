@@ -11,11 +11,11 @@ use clap::Parser;
 use eframe::egui;
 use egui::{Align2, Color32, Pos2, Rect, Vec2, ViewportCommand};
 
-use decode::{load_color_image, texture_options_for, CachedImage, DecodeWorker};
-use pnginfo::{prompt_text, PngInfo};
+use decode::{CachedImage, DecodeWorker, load_color_image, texture_options_for};
+use pnginfo::{PngInfo, prompt_text};
 use util::{
-    fit_scale, human_size, is_supported_ext, natural_cmp, resolve_start, zoom_pan_around,
-    DirWatcher,
+    DirWatcher, fit_scale, human_size, is_supported_ext, natural_cmp, resolve_start,
+    zoom_pan_around,
 };
 
 /// Slightly lighter background for the image area and the modal dialogs;
@@ -91,7 +91,7 @@ struct ViewerApp {
     png_failed: HashSet<PathBuf>,
     worker: DecodeWorker,
     watcher: DirWatcher,
-    gen: u64,
+    generation: u64,
     /// File deletion requested by the UI, executed outside the input lock.
     pending_delete: Option<PendingDelete>,
     zoom: Option<f32>, // None = "fit to window"
@@ -212,7 +212,7 @@ impl ViewerApp {
             png_failed: HashSet::new(),
             worker: DecodeWorker::spawn(),
             watcher: DirWatcher::spawn(),
-            gen: 0,
+            generation: 0,
             pending_delete: None,
             zoom: None,
             pan: Vec2::ZERO,
@@ -426,7 +426,7 @@ impl ViewerApp {
         self.png_failed.clear();
         self.reset_view();
         self.watch_current_dir();
-        self.request_preload(); // bumps gen: in-flight preloads are invalidated
+        self.request_preload(); // bumps generation: in-flight preloads are invalidated
         self.apply_open_view(ctx);
         self.set_status(format!("Открыто: {}", path.display()));
     }
@@ -945,8 +945,8 @@ impl ViewerApp {
     /// the most likely next views are decoded first. Bumping the generation
     /// makes the worker abandon in-flight stale work at the next boundary.
     fn request_preload(&mut self) {
-        self.gen += 1;
-        self.worker.set_gen(self.gen);
+        self.generation += 1;
+        self.worker.set_gen(self.generation);
         let last = self.images.len().saturating_sub(1);
         let mut idx = vec![self.index];
         for d in 1..=PRELOAD_AFTER {
@@ -968,14 +968,14 @@ impl ViewerApp {
             .into_iter()
             .filter_map(|i| self.images.get(i).cloned())
             .collect();
-        self.worker.request(self.gen, paths);
+        self.worker.request(self.generation, paths);
     }
 
     /// Collect finished preloads of the current generation into the cache.
     fn drain_preloads(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.worker.msg_rx.try_recv() {
             // Stale generation: superseded by a newer navigation.
-            if m.gen != self.gen {
+            if m.generation != self.generation {
                 continue;
             }
             // Already cached (e.g. the sync fallback decoded it meanwhile).

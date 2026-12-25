@@ -136,7 +136,7 @@ fn decode_text_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<(String, String)> {
             }
             let compressed = rest[0] == 1;
             let mut cur = &rest[3..]; // skip comp_method + comp_level (flag checked)
-                                      // Language tag, NUL-terminated.
+            // Language tag, NUL-terminated.
             let Some((_, cur2)) = split_nul(cur) else {
                 return Vec::new();
             };

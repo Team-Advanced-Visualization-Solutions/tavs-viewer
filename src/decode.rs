@@ -3,9 +3,9 @@
 //! with shared pixel buffers so texture re-filtering never re-decodes.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
 
 use eframe::egui;
 use image::Limits;
@@ -44,15 +44,15 @@ pub struct CachedImage {
     pub options: egui::TextureOptions,
 }
 
-/// A decode request: preload `paths` for generation `gen`.
+/// A decode request: preload `paths` for the given generation.
 struct PreloadTask {
-    gen: u64,
+    generation: u64,
     paths: Vec<PathBuf>,
 }
 
 /// A finished decode of one image.
 pub struct PreloadMsg {
-    pub gen: u64,
+    pub generation: u64,
     pub path: PathBuf,
     pub result: Result<Arc<egui::ColorImage>, String>,
 }
@@ -78,19 +78,19 @@ impl DecodeWorker {
         std::thread::spawn(move || {
             while let Ok(task) = task_rx.recv() {
                 // Skip whole stale requests (user paged away).
-                if task.gen != w_gen.load(Ordering::Relaxed) {
+                if task.generation != w_gen.load(Ordering::Relaxed) {
                     continue;
                 }
                 for p in task.paths {
                     // Abandon a stale request mid-list.
-                    if task.gen != w_gen.load(Ordering::Relaxed) {
+                    if task.generation != w_gen.load(Ordering::Relaxed) {
                         break;
                     }
                     let result = load_color_image(&p);
                     // UI gone → stop.
                     if msg_tx
                         .send(PreloadMsg {
-                            gen: task.gen,
+                            generation: task.generation,
                             path: p,
                             result,
                         })
@@ -108,18 +108,18 @@ impl DecodeWorker {
         }
     }
 
-    /// Mark generation `gen` as current: older in-flight work is abandoned
+    /// Mark the given generation as current: older in-flight work is abandoned
     /// at the next image boundary (at most one image is finished wastefully).
-    pub fn set_gen(&self, gen: u64) {
-        self.current_gen.store(gen, Ordering::Relaxed);
+    pub fn set_gen(&self, generation: u64) {
+        self.current_gen.store(generation, Ordering::Relaxed);
     }
 
     /// Queue a preload request. Sending fails only after UI shutdown.
-    pub fn request(&self, gen: u64, paths: Vec<PathBuf>) {
+    pub fn request(&self, generation: u64, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }
-        let _ = self.task_tx.send(PreloadTask { gen, paths });
+        let _ = self.task_tx.send(PreloadTask { generation, paths });
     }
 }
 
