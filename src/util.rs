@@ -19,9 +19,7 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// True when `path` has a supported image extension (case-insensitive).
 pub fn is_supported_ext(path: &Path) -> bool {
     path.extension()
-        .map(|e| {
-            SUPPORTED_EXTS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str())
-        })
+        .map(|e| SUPPORTED_EXTS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
         .unwrap_or(false)
 }
 

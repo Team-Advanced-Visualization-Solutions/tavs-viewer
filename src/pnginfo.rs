@@ -93,7 +93,11 @@ pub fn parse_png_reader(r: &mut impl Read) -> Result<PngInfo, String> {
     if width == 0 || height == 0 {
         return Err("PNG без корректного IHDR".to_string());
     }
-    Ok(PngInfo { width, height, text })
+    Ok(PngInfo {
+        width,
+        height,
+        text,
+    })
 }
 
 /// Decode one text chunk (tEXt / zTXt / iTXt) into (key, value) pairs.
@@ -132,7 +136,7 @@ fn decode_text_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<(String, String)> {
             }
             let compressed = rest[0] == 1;
             let mut cur = &rest[3..]; // skip comp_method + comp_level (flag checked)
-            // Language tag, NUL-terminated.
+                                      // Language tag, NUL-terminated.
             let Some((_, cur2)) = split_nul(cur) else {
                 return Vec::new();
             };
@@ -232,7 +236,10 @@ mod tests {
         let png = build_png(&chunks);
         let info = parse_bytes(&png).unwrap();
         assert_eq!((info.width, info.height), (100, 50));
-        assert_eq!(info.text, vec![("Comment".to_string(), "hello world".to_string())]);
+        assert_eq!(
+            info.text,
+            vec![("Comment".to_string(), "hello world".to_string())]
+        );
     }
 
     #[test]
@@ -241,7 +248,8 @@ mod tests {
         payload.extend_from_slice(b"parameters\0");
         payload.push(0); // compression method
         payload.push(0); // compression flag
-        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         use std::io::Write;
         encoder.write_all(b"seed: 42, steps: 30").unwrap();
         let compressed = encoder.finish().unwrap();
@@ -249,7 +257,10 @@ mod tests {
         let chunks = vec![(b"zTXt".to_vec(), payload)];
         let png = build_png(&chunks);
         let info = parse_bytes(&png).unwrap();
-        assert_eq!(info.text, vec![("parameters".to_string(), "seed: 42, steps: 30".to_string())]);
+        assert_eq!(
+            info.text,
+            vec![("parameters".to_string(), "seed: 42, steps: 30".to_string())]
+        );
     }
 
     #[test]
@@ -265,7 +276,10 @@ mod tests {
         let info = parse_bytes(&png).unwrap();
         assert_eq!(
             info.text,
-            vec![("Description".to_string(), "a red cat sitting on a roof".to_string())]
+            vec![(
+                "Description".to_string(),
+                "a red cat sitting on a roof".to_string()
+            )]
         );
     }
 

@@ -14,7 +14,8 @@ use egui::{Align2, Color32, Pos2, Rect, Vec2, ViewportCommand};
 use decode::{load_color_image, texture_options_for, CachedImage, DecodeWorker};
 use pnginfo::{prompt_text, PngInfo};
 use util::{
-    fit_scale, human_size, is_supported_ext, natural_cmp, resolve_start, zoom_pan_around, DirWatcher,
+    fit_scale, human_size, is_supported_ext, natural_cmp, resolve_start, zoom_pan_around,
+    DirWatcher,
 };
 
 /// Slightly lighter background for the image area and the modal dialogs;
@@ -985,11 +986,8 @@ impl ViewerApp {
                 Ok(pixels) => {
                     let (w, h) = (pixels.size[0] as u32, pixels.size[1] as u32);
                     let options = texture_options_for(self.zoom.unwrap_or(self.last_fit));
-                    let texture = ctx.load_texture(
-                        m.path.to_string_lossy(),
-                        Arc::clone(&pixels),
-                        options,
-                    );
+                    let texture =
+                        ctx.load_texture(m.path.to_string_lossy(), Arc::clone(&pixels), options);
                     self.cache.insert(
                         m.path,
                         CachedImage {
