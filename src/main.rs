@@ -562,12 +562,11 @@ impl ViewerApp {
                             egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
                         )
                         .show(ui, |ui| {
-                            if let Some(parent) = dir.parent() {
-                                if !parent.as_os_str().is_empty()
-                                    && ui.selectable_label(false, "⬆ ..").clicked()
-                                {
-                                    app.open_input = format!("{}/", parent.display());
-                                }
+                            if let Some(parent) = dir.parent()
+                                && !parent.as_os_str().is_empty()
+                                && ui.selectable_label(false, "⬆ ..").clicked()
+                            {
+                                app.open_input = format!("{}/", parent.display());
                             }
                             // Re-read the directory only when it changes (no per-frame IO).
                             if app.open_list_dir.as_ref() != Some(&dir) {
@@ -659,10 +658,8 @@ impl ViewerApp {
                                 }
                             }
                             // Keep the selected row in view when navigation moved it.
-                            if sel_moved {
-                                if let Some(r) = sel_rect {
-                                    ui.scroll_to_rect(r, Some(egui::Align::Center));
-                                }
+                            if sel_moved && let Some(r) = sel_rect {
+                                ui.scroll_to_rect(r, Some(egui::Align::Center));
                             }
                             if app.open_list.len() > MAX_LISTED {
                                 ui.colored_label(
@@ -958,10 +955,10 @@ impl ViewerApp {
             }
         }
         for d in (1..=PRELOAD_BEFORE).rev() {
-            if let Some(i) = self.index.checked_sub(d) {
-                if i <= last {
-                    idx.push(i);
-                }
+            if let Some(i) = self.index.checked_sub(d)
+                && i <= last
+            {
+                idx.push(i);
             }
         }
         let paths: Vec<PathBuf> = idx
@@ -1007,26 +1004,26 @@ impl ViewerApp {
     /// Texture for the current image; falls back to a synchronous decode.
     fn ensure_texture(&mut self, ctx: &egui::Context) -> Option<&CachedImage> {
         let path = self.current()?.to_path_buf();
-        if !self.cache.contains_key(&path) {
-            if let Ok(pixels) = load_color_image(&path) {
-                let (w, h) = (pixels.size[0] as u32, pixels.size[1] as u32);
-                let options = texture_options_for(self.zoom.unwrap_or(self.last_fit));
-                let texture = ctx.load_texture(
-                    path.to_string_lossy().into_owned(),
-                    Arc::clone(&pixels),
+        if !self.cache.contains_key(&path)
+            && let Ok(pixels) = load_color_image(&path)
+        {
+            let (w, h) = (pixels.size[0] as u32, pixels.size[1] as u32);
+            let options = texture_options_for(self.zoom.unwrap_or(self.last_fit));
+            let texture = ctx.load_texture(
+                path.to_string_lossy().into_owned(),
+                Arc::clone(&pixels),
+                options,
+            );
+            self.cache.insert(
+                path.clone(),
+                CachedImage {
+                    texture,
+                    pixels,
+                    width: w,
+                    height: h,
                     options,
-                );
-                self.cache.insert(
-                    path.clone(),
-                    CachedImage {
-                        texture,
-                        pixels,
-                        width: w,
-                        height: h,
-                        options,
-                    },
-                );
-            }
+                },
+            );
         }
         self.cache.get(&path)
     }
@@ -1156,18 +1153,18 @@ impl ViewerApp {
         let mut dropped: Option<PathBuf> = None;
         ctx.input(|i| {
             // A click outside an open popup closes it (native menu behavior).
-            if i.pointer.any_pressed() {
-                if let Some(pos) = i.pointer.interact_pos().or(i.pointer.latest_pos()) {
-                    if self.ctx_menu_open
-                        && !self.ctx_menu_rect.map(|r| r.contains(pos)).unwrap_or(true)
-                    {
-                        self.ctx_menu_open = false;
-                    }
-                    if self.top_menu != TopMenu::None
-                        && !self.menu_rect.map(|r| r.contains(pos)).unwrap_or(true)
-                    {
-                        self.top_menu = TopMenu::None;
-                    }
+            if i.pointer.any_pressed()
+                && let Some(pos) = i.pointer.interact_pos().or(i.pointer.latest_pos())
+            {
+                if self.ctx_menu_open
+                    && !self.ctx_menu_rect.map(|r| r.contains(pos)).unwrap_or(true)
+                {
+                    self.ctx_menu_open = false;
+                }
+                if self.top_menu != TopMenu::None
+                    && !self.menu_rect.map(|r| r.contains(pos)).unwrap_or(true)
+                {
+                    self.top_menu = TopMenu::None;
                 }
             }
             // Modal dialogs (open / hotkeys / hard-delete confirm) block every
@@ -1208,12 +1205,11 @@ impl ViewerApp {
             }
             // Drag & drop: collect the first dropped file (opened after the
             // input closure releases the egui context lock).
-            if dropped.is_none() {
-                if let Some(file) = i.raw.dropped_files.first() {
-                    if let Some(path) = &file.path {
-                        dropped = Some(path.clone());
-                    }
-                }
+            if dropped.is_none()
+                && let Some(file) = i.raw.dropped_files.first()
+                && let Some(path) = &file.path
+            {
+                dropped = Some(path.clone());
             }
             if i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::F11) {
                 self.fullscreen = !self.fullscreen;
