@@ -2,7 +2,7 @@
 
 Сверхбыстрый просмотрщик изображений (PNG / JPEG / WebP) для Linux на Rust + eframe (egui, рендерер glow).
 
-Версия: **0.1.1** (`tavs-viewer --version` / `-V`).
+Версия: **0.1.2** (`tavs-viewer --version` / `-V`).
 
 ## Возможности
 
@@ -52,8 +52,8 @@ tavs-viewer --version         # версия в консоли (так же -V)
 Вариант 1 — готовый бинарник из GitHub Releases:
 
 ```bash
-curl -LO https://github.com/Team-Advanced-Visualization-Solutions/tavs-viewer/releases/download/v0.1.1/tavs-viewer-v0.1.1-linux-x86_64.tar.gz
-tar -xzf tavs-viewer-v0.1.1-linux-x86_64.tar.gz
+curl -LO https://github.com/Team-Advanced-Visualization-Solutions/tavs-viewer/releases/download/v0.1.2/tavs-viewer-v0.1.2-linux-x86_64.tar.gz
+tar -xzf tavs-viewer-v0.1.2-linux-x86_64.tar.gz
 sudo install -m 755 tavs-viewer /usr/local/bin/tavs-viewer
 ```
 

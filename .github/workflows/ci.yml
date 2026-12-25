@@ -30,17 +30,3 @@ jobs:
 
       - name: Test
         run: cargo test
-
-      - name: Install musl tools
-        run: sudo apt-get install -y musl-tools
-
-      - name: Build static musl binary (verify)
-        run: |
-          rustup target add x86_64-unknown-linux-musl
-          cargo build --release --target x86_64-unknown-linux-musl
-
-      - name: Upload musl binary (verify)
-        uses: actions/upload-artifact@v4
-        with:
-          name: tavs-viewer-musl
-          path: target/x86_64-unknown-linux-musl/release/tavs-viewer

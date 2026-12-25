@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 
@@ -20,20 +20,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libxkbcommon-dev libwayland-dev libgl1-mesa-dev musl-tools
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 
-      - name: Build (static musl)
-        run: |
-          rustup target add x86_64-unknown-linux-musl
-          cargo build --release --target x86_64-unknown-linux-musl
+      - name: Build
+        run: cargo build --release
 
       - name: Package
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          strip target/x86_64-unknown-linux-musl/release/tavs-viewer
+          strip target/release/tavs-viewer
           tar -czf "tavs-viewer-${TAG}-linux-x86_64.tar.gz" \
-            -C target/x86_64-unknown-linux-musl/release tavs-viewer
+            -C target/release tavs-viewer
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
