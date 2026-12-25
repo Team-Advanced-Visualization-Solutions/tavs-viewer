@@ -17,6 +17,8 @@ trash = "5"
 clap = { version = "4", features = ["derive"] }
 # zlib decompression for compressed zTXt / iTXt chunks
 flate2 = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # X11 window icon (_NET_WM_ICON) + RandR monitor query on Linux
 x11rb = { version = "0.13", features = ["randr"] }
 

@@ -4,6 +4,8 @@
 
 Версия: **0.1.2** (`tavs-viewer --version` / `-V`).
 
+![Скриншот tavs-viewer](docs/screenshot.png)
+
 ## Возможности
 
 - Мгновенный старт: каталог сканируется с натуральной сортировкой, предыдущие 2 и следующие 3 изображения декодируются в фоне и кэшируются — перелистывание за 0 мс.
@@ -58,6 +60,43 @@ sudo install -m 755 tavs-viewer /usr/local/bin/tavs-viewer
 ```
 
 Вариант 2 — собрать из исходников: нужны Rust (2024 edition) и системные библиотеки для OpenGL/X11 (см. раздел «Сборка»).
+
+## Открытие файлов по клику (просмотрщик по умолчанию)
+
+Чтобы двойной клик по файлу изображения открывал его именно в tavs-viewer,
+зарегистрируйте приложение как обработчик MIME-типов PNG/JPEG/WebP.
+
+1. Создайте файл `~/.local/share/applications/tavs-viewer.desktop`:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=tavs-viewer
+Comment=Просмотрщик изображений (PNG/JPEG/WebP)
+Exec=/usr/local/bin/tavs-viewer %f
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/webp;
+```
+
+Путь в `Exec` должен совпадать с местом установки бинарника (см. «Установка»;
+при установке в другое место укажите свой путь).
+
+2. Обновите базу десктоп-файлов и назначьте обработчик по умолчанию:
+
+```bash
+update-desktop-database ~/.local/share/applications
+xdg-mime default tavs-viewer.desktop image/png
+xdg-mime default tavs-viewer.desktop image/jpeg
+xdg-mime default tavs-viewer.desktop image/webp
+```
+
+После этого двойной клик по `.png` / `.jpg` / `.webp` откроет файл в tavs-viewer.
+Приложение принимает путь к файлу в аргументе и показывает его вместе с соседними
+изображениями того же каталога (`%f` — один файл).
+
+Альтернатива через графический интерфейс: ПКМ по файлу → «Открыть с помощью» →
+выбрать tavs-viewer → «Использовать по умолчанию».
 
 ## Сборка
 

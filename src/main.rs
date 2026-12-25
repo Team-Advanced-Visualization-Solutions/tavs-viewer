@@ -349,6 +349,7 @@ impl ViewerApp {
 
     /// Center of the primary monitor in global logical coordinates, via
     /// X11 RandR (same source winit uses: primary output + its CRTC).
+    #[cfg(target_os = "linux")]
     fn primary_monitor_center() -> Option<Vec2> {
         use x11rb::connection::Connection;
         use x11rb::protocol::randr::ConnectionExt as _;
@@ -375,6 +376,12 @@ impl ViewerApp {
                 ));
             }
         }
+        None
+    }
+
+    /// Fallback for non-Linux targets (no X11 RandR): winit places the window.
+    #[cfg(not(target_os = "linux"))]
+    fn primary_monitor_center() -> Option<Vec2> {
         None
     }
 

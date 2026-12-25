@@ -30,3 +30,11 @@ jobs:
 
       - name: Test
         run: cargo test
+
+  check-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check
+        run: cargo check --all-targets
