@@ -1,6 +1,6 @@
 [package]
 name = "tavs-viewer"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.76"
 
@@ -9,14 +9,14 @@ rust-version = "1.76"
 eframe = { version = "0.29", default-features = true }
 # Image decoding: PNG, JPEG, WebP only (no heavy default codecs)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-# PNG chunk reader (used for IHDR/text-chunk metadata parsing helpers)
-png = "0.17"
 # Safe deletion to the Freedesktop trash
 trash = "5"
 # CLI arguments (file / folder)
 clap = { version = "4", features = ["derive"] }
 # zlib decompression for compressed zTXt / iTXt chunks
 flate2 = "1"
+# X11 window icon (_NET_WM_ICON) + RandR monitor query on Linux
+x11rb = { version = "0.13", features = ["randr"] }
 
 [profile.release]
 lto = true
