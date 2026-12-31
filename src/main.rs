@@ -122,8 +122,8 @@ struct ViewerApp {
     pending_delete: Option<PendingDelete>,
     zoom: Option<f32>, // None = "fit to window"
     pan: Vec2,
-    /// Pending 1:1 window resize (sent outside the egui input lock).
-    pending_1x1_resize: bool,
+    /// Pending 1:1 window resize from keyboard handler (sent outside the egui input lock).
+    pending_resize_100: bool,
     /// Measured chrome height (menu bar + status bar), px.
     chrome_h: f32,
     /// Cached center of the virtual screen (union of monitors).
@@ -261,7 +261,7 @@ impl ViewerApp {
             pending_delete: None,
             zoom: None,
             pan: Vec2::ZERO,
-            pending_1x1_resize: false,
+            pending_resize_100: false,
             chrome_h: 56.0,
             style_done: false,
             screen_center,
@@ -353,10 +353,10 @@ impl ViewerApp {
         self.pan = Vec2::ZERO;
         self.evict_cache();
         self.request_preload();
-        // NOTE: the window is NOT resized/recentred on navigation. Doing so on
-        // every image switch made the WM jump + repaint the window (visible
-        // flicker). The window keeps the size it was opened at; press `1` to
-        // re-fit the current image at 1:1 if needed.
+        // In 1:1 mode the window does NOT follow the new image on navigation —
+        // any resize causes a visible flicker. The window stays at the size of
+        // the first image; subsequent images are just displayed (possibly with
+        // letterboxing if they are a different size).
     }
 
     /// Image pixel dimensions straight from the file header (no decode).
@@ -378,19 +378,21 @@ impl ViewerApp {
         )
         .max(MIN_INNER)
         .min(max);
-        self.send_sized(ctx, target);
+        self.send_sized(ctx, target, false);
     }
 
-    /// Apply a window size and recenter the window on the virtual screen;
-    /// some WMs jump the window around on resize otherwise.
-    fn send_sized(&mut self, ctx: &egui::Context, size: Vec2) {
+    /// Apply a window size. Recentering (OuterPosition) is only done on open
+    /// (apply_open_view), NOT on navigation — the re-centre jump was the visible
+    /// flicker when switching images in 1:1 mode.
+    fn send_sized(&mut self, ctx: &egui::Context, size: Vec2, recenter: bool) {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-        // Keep the window centered on the primary monitor after resizing.
-        if let Some(c) = self.screen_center {
-            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
-                c.x - size.x / 2.0,
-                c.y - size.y / 2.0,
-            )));
+        if recenter {
+            if let Some(c) = self.screen_center {
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
+                    c.x - size.x / 2.0,
+                    c.y - size.y / 2.0,
+                )));
+            }
         }
     }
 
@@ -456,7 +458,7 @@ impl ViewerApp {
     fn set_zoom_100(&mut self) {
         self.zoom = Some(1.0);
         self.pan = Vec2::ZERO;
-        self.pending_1x1_resize = true;
+        // Resize is handled by the caller (button or keyboard handler).
     }
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
@@ -522,12 +524,12 @@ impl ViewerApp {
             // Window matches the image at 100%, never smaller than the minimum.
             self.zoom = Some(1.0);
             let size = inner.max(MIN_INNER).min(max);
-            self.send_sized(ctx, size);
+            self.send_sized(ctx, size, true);
         } else {
             // Image exceeds 80% of the screen: 80%-screen window, fit mode.
             self.zoom = None;
             let size = max.max(MIN_INNER).min(screen);
-            self.send_sized(ctx, size);
+            self.send_sized(ctx, size, true);
         }
     }
 
@@ -684,6 +686,7 @@ impl ViewerApp {
                     screen.x.max(spec.min_inner.x),
                     screen.y.max(spec.min_inner.y),
                 ),
+                false,
             );
         }
         // `sense(hover)`: the Area's own move widget would otherwise own the
@@ -762,8 +765,9 @@ impl ViewerApp {
             self.zoom_by(0.8);
             close(self);
         }
-        if ui.button("1:1   1").clicked() {
+        if ui.button("Фактический размер   1").clicked() {
             self.set_zoom_100();
+            self.resize_window_to_image(ctx);
             close(self);
         }
         if ui.button("Вписать в окно   0").clicked() {
@@ -1126,6 +1130,8 @@ impl ViewerApp {
             }
             if i.key_pressed(egui::Key::Num1) {
                 self.set_zoom_100();
+                // Defer resize to after the input closure (no ctx here).
+                self.pending_resize_100 = true;
             }
             // Drag & drop: collect the first dropped file (opened after the
             // input closure releases the egui context lock).
@@ -1409,7 +1415,7 @@ impl ViewerApp {
                         ("+ / −", "зум вокруг центра"),
                         ("ЛКМ + перетаскивание", "панорамирование"),
                         ("двойной клик, 0", "вписать в окно"),
-                        ("1", "1:1 масштаб, окно под картинку"),
+                        ("1", "Фактический размер, окно под картинку"),
                         ("F / F11", "полноэкранный режим"),
                         ("I / Tab", "панель свойств и промпта"),
                         ("ПКМ", "контекстное меню"),
@@ -1486,9 +1492,10 @@ impl eframe::App for ViewerApp {
         if std::mem::take(&mut self.pending_open_view) {
             self.apply_open_view(ctx);
         }
-        if std::mem::take(&mut self.pending_1x1_resize) {
+        if std::mem::take(&mut self.pending_resize_100) {
             self.resize_window_to_image(ctx);
         }
+
         // Solid scroll bars: constant width instead of the thin floating
         // bar that expands on hover.
         ctx.style_mut(|s| s.spacing.scroll.floating = false);
@@ -1598,13 +1605,13 @@ impl eframe::App for ViewerApp {
                             // is kept across navigation; the buttons switch it.
                             let mode = match self.zoom {
                                 None => "В окно",
-                                Some(z) if (z - 1.0).abs() < 0.01 => "1:1",
+                                Some(z) if (z - 1.0).abs() < 0.01 => "Фактический размер",
                                 Some(_) => "Свой",
                             };
                             let pct = self.zoom.unwrap_or(self.last_fit) * 100.0;
                             ui.monospace(format!("{mode} · {pct:.0}%"))
                                 .on_hover_text(
-                                    "Режим · масштаб: «В окно» и «1:1» переключаются кнопками «Вписать в окно» и «100%», колесо мыши задаёт свой масштаб; режим сохраняется при перелистывании",
+                                    "Режим · масштаб: «В окно» и «Фактический размер» переключаются кнопками «Вписать в окно» и «100%», колесо мыши задаёт свой масштаб; режим сохраняется при перелистывании",
                                 );
                         }
                     }
@@ -1766,6 +1773,9 @@ impl eframe::App for ViewerApp {
         if self.show_version {
             self.show_version_window(ctx);
         }
+        // Resize the window to fit the new image AFTER the image is rendered,
+        // so the user doesn't see a blank/background frame during the resize.
+
     }
 }
 
