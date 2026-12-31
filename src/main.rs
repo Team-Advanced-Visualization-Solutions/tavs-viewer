@@ -5,7 +5,7 @@ mod util;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use clap::Parser;
 use eframe::egui;
@@ -13,16 +13,26 @@ use egui::{Align2, Color32, Pos2, Rect, Vec2, ViewportCommand};
 
 use decode::{CachedImage, DecodeWorker, load_color_image, texture_options_for};
 use pnginfo::{PngInfo, prompt_text};
-use util::{
-    DirWatcher, fit_scale, human_size, is_supported_ext, natural_cmp, resolve_start,
-    zoom_pan_around,
-};
+use util::{DirWatcher, fit_scale, human_size, resolve_start, zoom_pan_around};
 
-/// Slightly lighter background for the image area and the modal dialogs;
-/// the menu bar and status bar keep the default dark gray (27,27,27).
-const BG_MAIN: Color32 = Color32::from_gray(44);
+/// Background for the image area and the modal dialogs; follows the OS theme
+/// (dark: slightly lighter than the chrome; light: a soft off-white).
+fn bg_main(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_gray(44)
+    } else {
+        Color32::from_gray(238)
+    }
+}
+
 /// 1 px outline around custom dialogs so they stand out from the background.
-const DIALOG_STROKE: Color32 = Color32::from_gray(96);
+fn dialog_stroke(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_gray(96)
+    } else {
+        Color32::from_gray(184)
+    }
+}
 const PRELOAD_BEFORE: usize = 2;
 const PRELOAD_AFTER: usize = 3;
 /// Zoom bounds: no infinite zoom-out / zoom-in (fit-relative minimum, absolute maximum).
@@ -35,6 +45,22 @@ const IMG_PAD: f32 = 5.0;
 
 #[cfg(target_os = "linux")]
 const APP_ICON_BYTES: &[u8] = include_bytes!("icon.png");
+
+/// Apply the egui visual theme (dark/light) following the OS setting, keeping
+/// the viewer's custom semi-transparent window fill in dark mode.
+fn apply_theme(ctx: &egui::Context, dark: bool) {
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    if dark {
+        // Semi-transparent window fill for the metadata overlay (custom look).
+        visuals.window_fill = Color32::from_rgba_premultiplied(18, 20, 26, 235);
+    }
+    ctx.set_visuals(visuals);
+    ctx.request_repaint();
+}
 
 #[derive(Parser)]
 #[command(
@@ -123,14 +149,20 @@ struct ViewerApp {
     ctx_menu_pos: Pos2,
     /// Bounding rect of the context menu popup from the previous frame.
     ctx_menu_rect: Option<Rect>,
-    /// Directory listing cache of the open dialog (re-read only on dir change).
-    open_list_dir: Option<PathBuf>,
-    open_list: Vec<(PathBuf, bool)>,
-    /// Unified "Open" dialog (file or folder) state.
-    open_dialog: bool,
-    /// Keyboard selection index inside the open-dialog file list.
-    open_sel: usize,
-    open_input: String,
+    /// Native open dialog (rfd) runs on a worker thread and delivers the
+    /// chosen path here; polled in `update()`. None = no dialog in flight.
+    file_dialog_rx: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// True while a native open dialog is open: blocks re-opening.
+    file_dialog_open: bool,
+    /// Last opened directory, used as the start folder of the next dialog.
+    last_open_dir: Option<PathBuf>,
+    /// Current applied theme (true = dark); updated on OS theme changes.
+    theme_dark: bool,
+    /// OS theme change events from the dark-light watcher thread.
+    theme_rx: Option<mpsc::Receiver<dark_light::Mode>>,
+    /// Manual theme override: `None` = follow the OS, `Some(true)` = force dark,
+    /// `Some(false)` = force light. Set from the View menu.
+    theme_override: Option<bool>,
     /// Fit scale of the last frame, used for keyboard/menu zooming.
     last_fit: f32,
     show_about: bool,
@@ -185,13 +217,7 @@ fn main() {
     let res = eframe::run_native(
         "tavs-viewer",
         native_options,
-        Box::new(move |cc| {
-            // Semi-transparent window fill for the metadata overlay.
-            let mut visuals = cc.egui_ctx.style().visuals.clone();
-            visuals.window_fill = Color32::from_rgba_premultiplied(18, 20, 26, 235);
-            cc.egui_ctx.set_visuals(visuals);
-            Ok(Box::new(ViewerApp::new(cc, cli, center)))
-        }),
+        Box::new(move |cc| Ok(Box::new(ViewerApp::new(cc, cli, center)))),
     );
     if let Err(e) = res {
         eprintln!("error: {e}");
@@ -200,7 +226,26 @@ fn main() {
 }
 
 impl ViewerApp {
-    fn new(_cc: &eframe::CreationContext, cli: Cli, screen_center: Option<Vec2>) -> Self {
+    fn new(cc: &eframe::CreationContext, cli: Cli, screen_center: Option<Vec2>) -> Self {
+        // Follow the OS dark/light theme; watch for live changes.
+        let dark = !matches!(dark_light::detect(), Ok(dark_light::Mode::Light));
+        apply_theme(&cc.egui_ctx, dark);
+        // dark-light 2.x exposes only `detect()` (the event-subscription API was
+        // dropped), so poll it on a background thread and relay changes to the UI.
+        let (theme_tx, theme_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut last = dark_light::detect().unwrap_or(dark_light::Mode::Dark);
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let current = dark_light::detect().unwrap_or(last);
+                if current != last {
+                    last = current;
+                    if theme_tx.send(current).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
         // CLI start: apply the smart window sizing on the first frame.
         let has_start = cli.path.is_some();
         let (images, index, note) = resolve_start(cli.path);
@@ -231,11 +276,12 @@ impl ViewerApp {
             ctx_menu_open: false,
             ctx_menu_pos: egui::pos2(0.0, 0.0),
             ctx_menu_rect: None,
-            open_list_dir: None,
-            open_list: Vec::new(),
-            open_dialog: false,
-            open_sel: 0,
-            open_input: String::new(),
+            file_dialog_rx: None,
+            file_dialog_open: false,
+            last_open_dir: None,
+            theme_dark: dark,
+            theme_rx: Some(theme_rx),
+            theme_override: None,
             last_fit: 0.0,
             show_about: false,
             show_version: false,
@@ -307,9 +353,10 @@ impl ViewerApp {
         self.pan = Vec2::ZERO;
         self.evict_cache();
         self.request_preload();
-        if self.zoom == Some(1.0) {
-            self.pending_1x1_resize = true;
-        }
+        // NOTE: the window is NOT resized/recentred on navigation. Doing so on
+        // every image switch made the WM jump + repaint the window (visible
+        // flicker). The window keeps the size it was opened at; press `1` to
+        // re-fit the current image at 1:1 if needed.
     }
 
     /// Image pixel dimensions straight from the file header (no decode).
@@ -484,224 +531,53 @@ impl ViewerApp {
         }
     }
 
-    /// Prepare the unified open dialog: prefill with the current folder.
-    /// Absolute path always (so `..` navigation works even at the start).
-    fn begin_open(&mut self) {
-        let start = self
-            .current()
-            .and_then(|p| {
-                p.parent()
-                    .filter(|q| !q.as_os_str().is_empty())
-                    .map(PathBuf::from)
+    /// Spawn a native file/folder picker (rfd) on a worker thread.
+    ///
+    /// eframe runs a single UI thread with no async runtime, so the blocking
+    /// rfd dialog runs in a worker thread and delivers the chosen path through
+    /// an `mpsc` channel that `update()` polls. The UI stays responsive and a
+    /// second dialog cannot be opened while one is in flight.
+    fn open_native(&mut self, pick_folder: bool) {
+        if self.file_dialog_open {
+            return;
+        }
+        self.file_dialog_open = true;
+        // Start folder: last used dir, else the current file's folder, else cwd.
+        let start_dir = self
+            .last_open_dir
+            .clone()
+            .or_else(|| {
+                self.current().and_then(|p| {
+                    p.parent()
+                        .filter(|q| !q.as_os_str().is_empty())
+                        .map(PathBuf::from)
+                })
             })
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| PathBuf::from("/"));
-        self.open_input = format!("{}/", start.display());
-        self.open_sel = 0;
-        self.open_dialog = true;
-    }
-
-    /// "Open file or folder": one dialog for both. A typed/selected path is
-    /// opened depending on what it is — a directory or an image file.
-    fn show_open_dialog(&mut self, ctx: &egui::Context) {
-        let mut do_open = false;
-        let mut do_close = false;
-        if self.show_dialog(
-            ctx,
-            "Открыть файл или папку",
-            Align2::CENTER_CENTER,
-            Vec2::ZERO,
-            DialogSpec {
-                width: 460.0,
-                min_inner: Vec2::new(540.0, 540.0),
-            },
-            |ui, app| {
-                ui.horizontal(|ui| {
-                    if Self::dialog_button(ui, "🏠 Домашний каталог").clicked() {
-                        let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
-                        app.open_input = format!("{}/", home);
-                    }
-                });
-                ui.add_space(4.0);
-                // The path field gets its own frame and a readable fill
-                // instead of the near-black default editing background.
-                egui::Frame::default()
-                    .fill(egui::Color32::from_gray(46))
-                    .stroke(egui::Stroke::new(1.0_f32, DIALOG_STROKE))
-                    .inner_margin(egui::Margin::symmetric(8.0, 3.0))
-                    .rounding(egui::Rounding::same(4.0))
-                    .show(ui, |ui| {
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut app.open_input)
-                                .hint_text("путь к файлу или папке")
-                                .frame(false)
-                                .desired_width(f32::INFINITY),
-                        );
-                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            do_open = true;
-                        }
-                    });
-                // Enter with an empty input opens the keyboard-selected entry.
-                if app.open_input.trim().is_empty()
-                    && app.open_sel < app.open_list.len()
-                    && !app.open_list[app.open_sel].1
-                {
-                    app.open_input = app.open_list[app.open_sel].0.display().to_string();
-                }
-                let entered = PathBuf::from(app.open_input.trim());
-                let dir = if entered.is_dir() {
-                    entered
-                } else {
-                    entered
-                        .parent()
-                        .filter(|p| !p.as_os_str().is_empty())
-                        .map(|p| p.to_path_buf())
-                        .unwrap_or_else(|| PathBuf::from("."))
-                };
-                ui.separator();
-                // Fixed-size list region: the dialog keeps one constant size
-                // no matter how many entries the directory holds.
-                ui.allocate_ui(Vec2::new(436.0, 330.0), |ui| {
-                    egui::ScrollArea::vertical()
-                        // The bar is always visible so huge directories can be
-                        // browsed by dragging it even without wheel scrolling.
-                        .scroll_bar_visibility(
-                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                        )
-                        .show(ui, |ui| {
-                            if let Some(parent) = dir.parent()
-                                && !parent.as_os_str().is_empty()
-                                && ui.selectable_label(false, "⬆ ..").clicked()
-                            {
-                                app.open_input = format!("{}/", parent.display());
-                            }
-                            // Re-read the directory only when it changes (no per-frame IO).
-                            if app.open_list_dir.as_ref() != Some(&dir) {
-                                app.open_list.clear();
-                                app.open_sel = 0;
-                                if let Ok(rd) = fs::read_dir(&dir) {
-                                    for e in rd.flatten() {
-                                        let p = e.path();
-                                        if p.is_dir() {
-                                            app.open_list.push((p, true));
-                                        } else if is_supported_ext(&p) {
-                                            app.open_list.push((p, false));
-                                        }
-                                    }
-                                }
-                                app.open_list.sort_by(|a, b| {
-                                    natural_cmp(
-                                        &a.0.file_name().unwrap_or_default().to_string_lossy(),
-                                        &b.0.file_name().unwrap_or_default().to_string_lossy(),
-                                    )
-                                });
-                                app.open_list_dir = Some(dir);
-                            }
-                            const MAX_LISTED: usize = 2000;
-                            let mut sel_rect: Option<egui::Rect> = None;
-                            let mut sel_moved = false;
-                            ui.input(|i| {
-                                let last = app.open_list.len().saturating_sub(1);
-                                if i.key_pressed(egui::Key::ArrowDown) {
-                                    app.open_sel = (app.open_sel + 1).min(last);
-                                    sel_moved = true;
-                                }
-                                if i.key_pressed(egui::Key::ArrowUp) {
-                                    app.open_sel = app.open_sel.saturating_sub(1);
-                                    sel_moved = true;
-                                }
-                                if i.key_pressed(egui::Key::PageDown) {
-                                    app.open_sel = (app.open_sel + 10).min(last);
-                                    sel_moved = true;
-                                }
-                                if i.key_pressed(egui::Key::PageUp) {
-                                    app.open_sel = app.open_sel.saturating_sub(10);
-                                    sel_moved = true;
-                                }
-                                if i.key_pressed(egui::Key::Home) {
-                                    app.open_sel = 0;
-                                    sel_moved = true;
-                                }
-                                if i.key_pressed(egui::Key::End) {
-                                    app.open_sel = last;
-                                    sel_moved = true;
-                                }
-                            });
-                            for i in 0..app.open_list.len().min(MAX_LISTED) {
-                                // Copy the flag out so `if is_dir` works without a deref.
-                                let (p, is_dir) = (&app.open_list[i].0, app.open_list[i].1);
-                                let name = p.file_name().unwrap_or_default().to_string_lossy();
-                                let label = if is_dir {
-                                    format!("📁 {name}/")
-                                } else {
-                                    format!("🖼 {name}")
-                                };
-                                let resp = ui.add(
-                                    egui::Button::new(egui::RichText::new(&label))
-                                        .selected(i == app.open_sel)
-                                        .frame(false)
-                                        // Full-row hit area: a click anywhere in the
-                                        // row selects the entry (native behavior).
-                                        .min_size(egui::vec2(
-                                            ui.available_width().max(120.0),
-                                            20.0,
-                                        )),
-                                );
-                                if i == app.open_sel {
-                                    sel_rect = Some(resp.rect);
-                                }
-                                // Single click selects the entry and prefills the
-                                // input; double click opens it (native behavior).
-                                if resp.clicked() {
-                                    app.open_sel = i;
-                                    app.open_input = if is_dir {
-                                        format!("{}/", p.display())
-                                    } else {
-                                        p.display().to_string()
-                                    };
-                                }
-                                if resp.double_clicked() && !is_dir {
-                                    do_open = true;
-                                }
-                            }
-                            // Keep the selected row in view when navigation moved it.
-                            if sel_moved && let Some(r) = sel_rect {
-                                ui.scroll_to_rect(r, Some(egui::Align::Center));
-                            }
-                            if app.open_list.len() > MAX_LISTED {
-                                ui.colored_label(
-                                    egui::Color32::GRAY,
-                                    format!(
-                                        "… ещё {} записей скрыто",
-                                        app.open_list.len() - MAX_LISTED
-                                    ),
-                                );
-                            }
-                        });
-                });
-                ui.separator();
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if Self::dialog_button(ui, "Отмена").clicked() {
-                            do_close = true;
-                        }
-                        if Self::dialog_button(ui, "Открыть").clicked() {
-                            do_open = true;
-                        }
-                    });
-                });
-            },
-        ) {
-            self.open_dialog = false;
-        }
-        if do_open {
-            self.open_path(ctx, &PathBuf::from(self.open_input.trim()));
-            self.open_dialog = false;
-        }
-        if do_close {
-            self.open_dialog = false;
-        }
+            .or_else(|| std::env::current_dir().ok());
+        let (tx, rx) = mpsc::channel();
+        self.file_dialog_rx = Some(rx);
+        std::thread::spawn(move || {
+            let mut dlg = rfd::FileDialog::new().set_title(if pick_folder {
+                "Открыть папку"
+            } else {
+                "Открыть файл"
+            });
+            if !pick_folder {
+                dlg = dlg
+                    .add_filter("Изображения", &["png", "jpg", "jpeg", "webp"])
+                    .add_filter("Все файлы", &["*"]);
+            }
+            let dlg = match start_dir.filter(|d| d.is_dir()) {
+                Some(dir) => dlg.set_directory(dir),
+                None => dlg,
+            };
+            let picked = if pick_folder {
+                dlg.pick_folder()
+            } else {
+                dlg.pick_file()
+            };
+            let _ = tx.send(picked.map(|f| f.as_path().to_path_buf()));
+        });
     }
 
     /// A framed dialog button: native look with a visible border so the
@@ -782,10 +658,7 @@ impl ViewerApp {
     /// True while a modal dialog is open: the main window, menu bar and
     /// keyboard shortcuts ignore all interaction until the dialog is closed.
     fn any_modal(&self) -> bool {
-        self.open_dialog
-            || self.show_about
-            || self.show_version
-            || self.mode == Mode::ConfirmHardDelete
+        self.show_about || self.show_version || self.mode == Mode::ConfirmHardDelete
     }
 
     /// Custom dialog window (replaces `egui::Window`): left-aligned title,
@@ -823,9 +696,9 @@ impl ViewerApp {
             .sense(egui::Sense::hover())
             .show(ctx, |ui| {
                 let frame = egui::Frame::default()
-                    .fill(BG_MAIN)
+                    .fill(bg_main(self.theme_dark))
                     .inner_margin(egui::Margin::same(12.0))
-                    .stroke(egui::Stroke::new(1.0_f32, DIALOG_STROKE))
+                    .stroke(egui::Stroke::new(1.0_f32, dialog_stroke(self.theme_dark)))
                     .show(ui, |ui| {
                         if spec.width > 0.0 {
                             ui.set_max_width(spec.width);
@@ -858,9 +731,12 @@ impl ViewerApp {
     }
 
     fn file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let b = ui.button("Открыть…");
-        if b.clicked() {
-            self.begin_open();
+        if ui.button("Открыть файл…").clicked() {
+            self.open_native(false);
+            self.top_menu = TopMenu::None;
+        }
+        if ui.button("Открыть папку…").clicked() {
+            self.open_native(true);
             self.top_menu = TopMenu::None;
         }
         ui.separator();
@@ -907,6 +783,45 @@ impl ViewerApp {
 
     fn view_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.zoom_view_items(ui, ctx, |app| app.top_menu = TopMenu::None);
+        ui.separator();
+        ui.label("Тема:");
+        let close = |app: &mut Self| app.top_menu = TopMenu::None;
+        if ui
+            .radio_value(
+                &mut self.theme_override,
+                Option::<bool>::None,
+                "Как в системе",
+            )
+            .clicked()
+        {
+            self.apply_theme_from_override(ctx);
+            close(self);
+        }
+        if ui
+            .radio_value(&mut self.theme_override, Some(true), "Тёмная")
+            .clicked()
+        {
+            self.apply_theme_from_override(ctx);
+            close(self);
+        }
+        if ui
+            .radio_value(&mut self.theme_override, Some(false), "Светлая")
+            .clicked()
+        {
+            self.apply_theme_from_override(ctx);
+            close(self);
+        }
+    }
+
+    /// Apply the theme from the manual override (or re-detect the OS theme when
+    /// the override is cleared).
+    fn apply_theme_from_override(&mut self, ctx: &egui::Context) {
+        let dark = match self.theme_override {
+            Some(d) => d,
+            None => !matches!(dark_light::detect(), Ok(dark_light::Mode::Light)),
+        };
+        self.theme_dark = dark;
+        apply_theme(ctx, dark);
     }
 
     fn help_menu(&mut self, ui: &mut egui::Ui) {
@@ -924,8 +839,12 @@ impl ViewerApp {
     fn context_menu_items(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         self.zoom_view_items(ui, ctx, |app| app.ctx_menu_open = false);
         ui.separator();
-        if ui.button("Открыть…").clicked() {
-            self.begin_open();
+        if ui.button("Открыть файл…").clicked() {
+            self.open_native(false);
+            self.ctx_menu_open = false;
+        }
+        if ui.button("Открыть папку…").clicked() {
+            self.open_native(true);
             self.ctx_menu_open = false;
         }
         if ui.button("Удалить в корзину   Del").clicked() {
@@ -1180,8 +1099,6 @@ impl ViewerApp {
                 if i.key_pressed(egui::Key::Escape) {
                     if self.mode == Mode::ConfirmHardDelete {
                         self.mode = Mode::Normal;
-                    } else if self.open_dialog {
-                        self.open_dialog = false;
                     } else if self.show_about {
                         self.show_about = false;
                     } else if self.show_version {
@@ -1223,7 +1140,7 @@ impl ViewerApp {
                 viewport_cmds.push(ViewportCommand::Fullscreen(self.fullscreen));
             }
             if i.key_pressed(egui::Key::O) && i.modifiers.command {
-                self.begin_open();
+                self.open_native(false);
             }
             if i.key_pressed(egui::Key::I) || i.key_pressed(egui::Key::Tab) {
                 self.show_info = !self.show_info;
@@ -1460,7 +1377,7 @@ impl ViewerApp {
             |ui, app| {
                 ui.strong(format!("tavs-viewer {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(4.0);
-                ui.label("Быстрый просмотрщик изображений для Linux");
+                ui.label("Быстрый просмотрщик изображений");
                 ui.add_space(6.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if Self::dialog_button(ui, "Закрыть").clicked() {
@@ -1524,6 +1441,45 @@ impl eframe::App for ViewerApp {
         // Directory changed on disk while viewing (new generations saved
         // into the folder)?
         self.poll_dir_changes();
+        // A native open dialog finished? (rfd runs on a worker thread.)
+        if let Some(rx) = self.file_dialog_rx.take() {
+            match rx.try_recv() {
+                Ok(Some(path)) => {
+                    self.file_dialog_open = false;
+                    self.last_open_dir = Some(match path.is_dir() {
+                        true => path.clone(),
+                        false => path.parent().unwrap_or(path.as_path()).to_path_buf(),
+                    });
+                    self.open_path(ctx, &path);
+                }
+                // Cancelled, or the worker died: just clear the guard.
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.file_dialog_open = false;
+                }
+                // Still in flight: put the receiver back for the next frame.
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.file_dialog_rx = Some(rx);
+                }
+            }
+        }
+        // OS theme changed? (the dark-light watcher thread delivers Mode changes.)
+        if let Some(rx) = &self.theme_rx {
+            let mut latest = None;
+            while let Ok(mode) = rx.try_recv() {
+                latest = Some(mode);
+            }
+            if let Some(mode) = latest {
+                // A manual override (View menu) wins over the OS setting.
+                let dark = match self.theme_override {
+                    Some(d) => d,
+                    None => !matches!(mode, dark_light::Mode::Light),
+                };
+                if dark != self.theme_dark {
+                    self.theme_dark = dark;
+                    apply_theme(ctx, dark);
+                }
+            }
+        }
         // Flush deferred window sizing outside any egui lock; the chrome
         // height is measured from the previous frame, so the first-frame
         // sizing is exact.
@@ -1657,7 +1613,7 @@ impl eframe::App for ViewerApp {
 
         // Main image area.
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG_MAIN))
+            .frame(egui::Frame::none().fill(bg_main(self.theme_dark)))
             .show(ctx, |ui| {
                 let rect = ui.available_rect_before_wrap();
                 // Measure the chrome (menu + status bars) so the 1:1 window
@@ -1780,9 +1736,27 @@ impl eframe::App for ViewerApp {
         if self.show_info {
             self.show_info_panel(ctx);
         }
-        if self.open_dialog {
-            self.show_open_dialog(ctx);
+
+        // Modal scrim: while a dialog is open, dim the whole window behind it
+        // so the dialog reads as a proper modal window. Painted at
+        // Order::Middle — above the image and the menu/status panels (which
+        // render on the Background layer) and below the dialogs (Foreground) —
+        // so it never covers the dialog itself. The click region swallows
+        // clicks aimed at the dimmed background. Keyboard shortcuts, image
+        // navigation and the menu bar are already inert while a modal is open
+        // (see `any_modal`), so this adds the missing visual dimming.
+        if self.any_modal() {
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("modal_scrim"))
+                .anchor(egui::Align2::LEFT_TOP, egui::Vec2::ZERO)
+                .order(egui::Order::Middle)
+                .show(ctx, |ui| {
+                    ui.allocate_rect(screen, egui::Sense::click());
+                    ui.painter()
+                        .rect_filled(screen, 0.0, Color32::from_black_alpha(150));
+                });
         }
+
         if self.mode == Mode::ConfirmHardDelete {
             self.show_hard_delete_confirm(ctx);
         }

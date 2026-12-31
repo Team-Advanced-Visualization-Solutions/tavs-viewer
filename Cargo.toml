@@ -3,7 +3,7 @@ name = "tavs-viewer"
 version = "0.1.4"
 edition = "2024"
 rust-version = "1.85"
-description = "Сверхбыстрый просмотрщик изображений (PNG/JPEG/WebP) для Linux: GPU-рендер, фоновая предзагрузка, просмотр промптов и метаданных PNG, удаление в корзину"
+description = "Сверхбыстрый просмотрщик изображений (PNG/JPEG/WebP): GPU-рендер, фоновая предзагрузка, просмотр промптов и метаданных PNG, удаление в корзину"
 license = "MIT"
 
 [dependencies]
@@ -17,6 +17,10 @@ trash = "5"
 clap = { version = "4", features = ["derive"] }
 # zlib decompression for compressed zTXt / iTXt chunks
 flate2 = "1"
+# Native file/folder open dialogs (xdg-portal on Linux, native on Win/macOS)
+rfd = "0.15"
+# OS dark/light theme detection + live subscription
+dark-light = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # X11 window icon (_NET_WM_ICON) + RandR monitor query on Linux
