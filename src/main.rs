@@ -742,10 +742,6 @@ impl ViewerApp {
             self.open_native(false);
             self.top_menu = TopMenu::None;
         }
-        if ui.button("Открыть папку…").clicked() {
-            self.open_native(true);
-            self.top_menu = TopMenu::None;
-        }
         ui.separator();
         if ui.button("Выход   Esc").clicked() {
             self.top_menu = TopMenu::None;
