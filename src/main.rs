@@ -124,6 +124,8 @@ struct ViewerApp {
     pan: Vec2,
     /// Pending 1:1 window resize from keyboard handler (sent outside the egui input lock).
     pending_resize_100: bool,
+    /// Pending 1:1 window resize on navigation (sent after the new image is rendered).
+    pending_1x1_resize: bool,
     /// Measured chrome height (menu bar + status bar), px.
     chrome_h: f32,
     /// Cached center of the virtual screen (union of monitors).
@@ -262,6 +264,7 @@ impl ViewerApp {
             zoom: None,
             pan: Vec2::ZERO,
             pending_resize_100: false,
+            pending_1x1_resize: false,
             chrome_h: 56.0,
             style_done: false,
             screen_center,
@@ -353,10 +356,11 @@ impl ViewerApp {
         self.pan = Vec2::ZERO;
         self.evict_cache();
         self.request_preload();
-        // In 1:1 mode the window does NOT follow the new image on navigation —
-        // any resize causes a visible flicker. The window stays at the size of
-        // the first image; subsequent images are just displayed (possibly with
-        // letterboxing if they are a different size).
+        // In 1:1 mode the window should follow the new image, but deferred
+        // until after the new image is rendered (same as pressing «1» button).
+        if self.zoom == Some(1.0) {
+            self.pending_1x1_resize = true;
+        }
     }
 
     /// Image pixel dimensions straight from the file header (no decode).
@@ -1495,6 +1499,9 @@ impl eframe::App for ViewerApp {
         if std::mem::take(&mut self.pending_resize_100) {
             self.resize_window_to_image(ctx);
         }
+        if std::mem::take(&mut self.pending_1x1_resize) {
+            self.resize_window_to_image(ctx);
+        }
 
         // Solid scroll bars: constant width instead of the thin floating
         // bar that expands on hover.
@@ -1775,7 +1782,6 @@ impl eframe::App for ViewerApp {
         }
         // Resize the window to fit the new image AFTER the image is rendered,
         // so the user doesn't see a blank/background frame during the resize.
-
     }
 }
 
