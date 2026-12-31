@@ -1,6 +1,6 @@
 [package]
 name = "tavs-viewer"
-version = "0.1.8"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Сверхбыстрый просмотрщик изображений (PNG/JPEG/WebP): GPU-рендер, фоновая предзагрузка, просмотр промптов и метаданных PNG, удаление в корзину"

@@ -2,7 +2,7 @@
 
 Сверхбыстрый просмотрщик изображений (PNG / JPEG / WebP) для Linux и Windows на Rust + eframe (egui, рендерер glow).
 
-Версия: **0.1.8** (`tavs-viewer --version` / `-V`).
+Версия: **1.0.0** (`tavs-viewer --version` / `-V`).
 
 ![Скриншот tavs-viewer](docs/screenshot.png)
 
@@ -56,8 +56,8 @@ tavs-viewer --version         # версия в консоли (так же -V)
 Вариант 1 — готовый бинарник из GitHub Releases:
 
 ```bash
-curl -LO https://github.com/Team-Advanced-Visualization-Solutions/tavs-viewer/releases/download/v0.1.8/tavs-viewer-v0.1.8-linux-x86_64.tar.gz
-tar -xzf tavs-viewer-v0.1.8-linux-x86_64.tar.gz
+curl -LO https://github.com/Team-Advanced-Visualization-Solutions/tavs-viewer/releases/download/v1.0.0/tavs-viewer-v1.0.0-linux-x86_64.tar.gz
+tar -xzf tavs-viewer-v1.0.0-linux-x86_64.tar.gz
 sudo install -m 755 tavs-viewer /usr/local/bin/tavs-viewer
 ```
 
@@ -65,7 +65,7 @@ sudo install -m 755 tavs-viewer /usr/local/bin/tavs-viewer
 
 ### Windows
 
-Скачайте `tavs-viewer-v0.1.8-windows-x86_64.zip` из GitHub Releases, распакуйте и запустите `tavs-viewer.exe`. Отдельных зависимостей ставить не нужно — используются стандартные системные библиотеки Windows (OpenGL через WGL).
+Скачайте `tavs-viewer-v1.0.0-windows-x86_64.zip` из GitHub Releases, распакуйте и запустите `tavs-viewer.exe`. Отдельных зависимостей ставить не нужно — используются стандартные системные библиотеки Windows (OpenGL через WGL).
 
 ## Открытие файлов по клику (просмотрщик по умолчанию)
 
